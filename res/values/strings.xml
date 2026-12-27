@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Limbus 歌词演出</string>
+    <string name="media_listener_label">Limbus 网易云媒体监听</string>
+</resources>

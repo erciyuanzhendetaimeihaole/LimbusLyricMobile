@@ -1,0 +1,8 @@
+build/
+*.apk
+*.keystore
+*.jks
+*.class
+*.dex
+.DS_Store
+Thumbs.db
