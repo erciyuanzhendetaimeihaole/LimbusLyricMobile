@@ -3,6 +3,11 @@ package com.limbus.lyric.model;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
 
 public class LyricSettings {
     private static final String PREF = "limbus_lyric_settings";
@@ -10,6 +15,23 @@ public class LyricSettings {
     public static final String PRESET_GENERAL = "通用";
     public static final String PRESET_HEARTBREAK = "心碎";
     public static final String PRESET_COMMAND = "指令";
+    public static final String PRESET_CUSTOM = "自定义";
+
+    public static class TrackColorPreset {
+        public final String trackKey;
+        public final String displayName;
+        public final int textColor;
+        public final int strokeColor;
+        public final int glowColor;
+
+        public TrackColorPreset(String trackKey, String displayName, int textColor, int strokeColor, int glowColor) {
+            this.trackKey = trackKey;
+            this.displayName = displayName;
+            this.textColor = textColor;
+            this.strokeColor = strokeColor;
+            this.glowColor = glowColor;
+        }
+    }
 
     public static final String FONT_SOURCE_HAN = "source_han";
     public static final String FONT_MIKODACS = "mikodacs";
@@ -93,10 +115,154 @@ public class LyricSettings {
 
     public void applyPreset(String name) {
         presetName = name;
+        if (PRESET_CUSTOM.equals(name)) {
+            return;
+        }
         int[] c = presetColors(name);
         textColor = c[0];
         strokeColor = c[1];
         glowColor = c[2];
+    }
+
+    public static String formatHex(int color) {
+        return String.format(Locale.US, "#%06X", (0xFFFFFF & color));
+    }
+
+    public static String normalizeTrackKey(String raw) {
+        if (raw == null) return "";
+        return raw.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+    }
+
+    public LyricSettings copyWithColors(int tc, int sc, int gc, String pName) {
+        LyricSettings c = new LyricSettings();
+        c.presetName = pName;
+        c.textColor = tc;
+        c.strokeColor = sc;
+        c.glowColor = gc;
+        c.fontSizeSp = this.fontSizeSp;
+        c.fontChoice = this.fontChoice;
+        c.renderMode = this.renderMode;
+        c.lyricLangMode = this.lyricLangMode;
+        c.strokeWidth = this.strokeWidth;
+        c.spacingPx = this.spacingPx;
+        c.angleMin = this.angleMin;
+        c.angleMax = this.angleMax;
+        c.glowEnabled = this.glowEnabled;
+        c.glowSize = this.glowSize;
+        c.glowAlpha = this.glowAlpha;
+        c.shakeIntensity = this.shakeIntensity;
+        c.shakeSpeedMs = this.shakeSpeedMs;
+        c.fadeSpeed = this.fadeSpeed;
+        c.riseSpeed = this.riseSpeed;
+        c.perspectiveEnabled = this.perspectiveEnabled;
+        c.opacityPercent = this.opacityPercent;
+        c.lingerCount = this.lingerCount;
+        c.previewCount = this.previewCount;
+        c.previewKeepDim = this.previewKeepDim;
+        c.hideOnPause = this.hideOnPause;
+        c.filterCredits = this.filterCredits;
+        c.filterInst = this.filterInst;
+        c.useYrcWordTiming = this.useYrcWordTiming;
+        c.keywordEffectEnabled = this.keywordEffectEnabled;
+        c.keywordRules = this.keywordRules;
+        c.duetMode = this.duetMode;
+        c.duetTextColor = this.duetTextColor;
+        c.duetStrokeColor = this.duetStrokeColor;
+        c.duetGlowColor = this.duetGlowColor;
+        c.lyricOffsetMs = this.lyricOffsetMs;
+        c.marginTimeMs = this.marginTimeMs;
+        c.maxIntervalMs = this.maxIntervalMs;
+        c.maxDurationMs = this.maxDurationMs;
+        c.posXMin = this.posXMin;
+        c.posXMax = this.posXMax;
+        c.posYMin = this.posYMin;
+        c.posYMax = this.posYMax;
+        return c;
+    }
+
+    public static LyricSettings loadForTrack(Context ctx, String... candidateNames) {
+        LyricSettings base = load(ctx);
+        TrackColorPreset hit = findTrackPreset(ctx, candidateNames);
+        if (hit != null) {
+            return base.copyWithColors(hit.textColor, hit.strokeColor, hit.glowColor, PRESET_CUSTOM);
+        }
+        return base;
+    }
+
+    public static void saveTrackPreset(Context ctx, String displayName, int textColor, int strokeColor, int glowColor) {
+        String key = normalizeTrackKey(displayName);
+        if (key.isEmpty()) return;
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        try {
+            JSONObject root = new JSONObject(sp.getString("trackPresetsJson", "{}"));
+            JSONObject item = new JSONObject();
+            item.put("name", displayName.trim());
+            item.put("text", textColor);
+            item.put("stroke", strokeColor);
+            item.put("glow", glowColor);
+            root.put(key, item);
+            sp.edit().putString("trackPresetsJson", root.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static TrackColorPreset findTrackPreset(Context ctx, String... candidateNames) {
+        if (ctx == null || candidateNames == null) return null;
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        try {
+            JSONObject root = new JSONObject(sp.getString("trackPresetsJson", "{}"));
+            for (String cand : candidateNames) {
+                String key = normalizeTrackKey(cand);
+                if (key.isEmpty()) continue;
+                JSONObject item = root.optJSONObject(key);
+                if (item != null) {
+                    return new TrackColorPreset(
+                            key,
+                            item.optString("name", cand.trim()),
+                            item.optInt("text", Color.parseColor("#fffeef")),
+                            item.optInt("stroke", Color.parseColor("#d8a523")),
+                            item.optInt("glow", Color.parseColor("#d8a523"))
+                    );
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static void deleteTrackPreset(Context ctx, String trackKey) {
+        if (ctx == null || trackKey == null) return;
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        try {
+            JSONObject root = new JSONObject(sp.getString("trackPresetsJson", "{}"));
+            root.remove(trackKey);
+            sp.edit().putString("trackPresetsJson", root.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static List<TrackColorPreset> listTrackPresets(Context ctx) {
+        List<TrackColorPreset> out = new ArrayList<>();
+        if (ctx == null) return out;
+        SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        try {
+            JSONObject root = new JSONObject(sp.getString("trackPresetsJson", "{}"));
+            Iterator<String> it = root.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject item = root.optJSONObject(k);
+                if (item == null) continue;
+                out.add(new TrackColorPreset(
+                        k,
+                        item.optString("name", k),
+                        item.optInt("text", Color.parseColor("#fffeef")),
+                        item.optInt("stroke", Color.parseColor("#d8a523")),
+                        item.optInt("glow", Color.parseColor("#d8a523"))
+                ));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     public static int[] presetColors(String name) {

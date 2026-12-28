@@ -60,6 +60,8 @@ public class LyricOverlayService extends Service {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private String currentTrackKey = "";
+    private String currentTrackTitle = "";
+    private String currentTrackArtist = "";
     private boolean lastPlayingState = false;
     private boolean hasLoadedLyrics = false;
     private int fetchGeneration = 0;
@@ -157,12 +159,24 @@ public class LyricOverlayService extends Service {
         LyricOverlayService svc = instance;
         if (svc != null) {
             svc.handler.post(() -> {
-                svc.settings = LyricSettings.load(ctx);
+                svc.settings = svc.resolveEffectiveSettings(ctx);
                 if (svc.lyricView != null) {
                     svc.lyricView.applySettings(svc.settings);
                 }
             });
         }
+    }
+
+    private LyricSettings resolveEffectiveSettings(Context ctx) {
+        if (biliOverlayMode) {
+            return LyricSettings.loadForTrack(ctx, pendingBiliTitle);
+        }
+        if (currentTrackTitle != null && !currentTrackTitle.isEmpty()) {
+            String full = currentTrackArtist == null || currentTrackArtist.isEmpty()
+                    ? currentTrackTitle : (currentTrackTitle + " - " + currentTrackArtist);
+            return LyricSettings.loadForTrack(ctx, full, currentTrackTitle);
+        }
+        return LyricSettings.load(ctx);
     }
 
     public static void previewSampleIfRunning(String text) {
@@ -241,7 +255,8 @@ public class LyricOverlayService extends Service {
         biliOverlayMode = true;
         biliUsingExternalClock = false;
         biliLastPlaying = true;
-        lyricView.applySettings(LyricSettings.load(this));
+        settings = LyricSettings.loadForTrack(this, pendingBiliTitle);
+        lyricView.applySettings(settings);
         lyricView.setTimeline(pendingBiliLines, false);
         lastStatusText = "B站悬浮演出中：" + pendingBiliTitle + " (" + pendingBiliLines.size() + "句)";
         updateNotification(lastStatusText);
@@ -260,7 +275,7 @@ public class LyricOverlayService extends Service {
 
     private void pollBilibili() {
         if (lyricView == null) return;
-        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getBiliSnapshot();
+        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getBiliSnapshot(this);
         if (snap == null) return;
         // Sync play/pause & position when Bilibili publishes an active MediaSession
         if (snap.isPlaying != biliLastPlaying) {
@@ -278,9 +293,9 @@ public class LyricOverlayService extends Service {
     }
 
     private void pollNetEase() {
-        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getNetEaseSnapshot();
+        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getNetEaseSnapshot(this);
         if (snap == null || !snap.hasTrack()) {
-            if (!MediaMonitorService.isConnected()) {
+            if (!MediaMonitorService.isPermissionGranted(this)) {
                 lastStatusText = "未授予「通知使用权」，无法读取网易云";
             } else if (!currentTrackKey.isEmpty()) {
                 lastStatusText = "等待网易云音乐播放...";
@@ -291,6 +306,8 @@ public class LyricOverlayService extends Service {
         String key = snap.trackKey();
         if (!key.equals(currentTrackKey)) {
             currentTrackKey = key;
+            currentTrackTitle = snap.title;
+            currentTrackArtist = snap.artist;
             hasLoadedLyrics = false;
             lastPlayingState = snap.isPlaying;
             int gen = ++fetchGeneration;
@@ -299,7 +316,9 @@ public class LyricOverlayService extends Service {
             updateNotification(lastStatusText);
             lyricView.stopLyric();
 
-            LyricSettings snapSettings = LyricSettings.load(this);
+            LyricSettings snapSettings = resolveEffectiveSettings(this);
+            settings = snapSettings;
+            lyricView.applySettings(snapSettings);
             executor.execute(() -> {
                 NetEaseLyricClient.SearchResult res = NetEaseLyricClient.searchAndFetch(
                         snap.title, snap.artist, snap.durationMs, snapSettings);
@@ -313,7 +332,7 @@ public class LyricOverlayService extends Service {
                     hasLoadedLyrics = true;
                     List<LyricLine> lines = res.lines;
                     lyricView.setTimeline(lines, true);
-                    MediaMonitorService.MediaSnapshot latest = MediaMonitorService.getNetEaseSnapshot();
+                    MediaMonitorService.MediaSnapshot latest = MediaMonitorService.getNetEaseSnapshot(this);
                     if (latest != null && latest.trackKey().equals(key)) {
                         lyricView.setExternalTime(latest.positionMs);
                         if (!latest.isPlaying) lyricView.pauseLyric();

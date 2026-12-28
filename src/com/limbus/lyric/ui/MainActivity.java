@@ -84,6 +84,9 @@ public class MainActivity extends Activity {
 
     // Appearance tab widgets
     private LimbusLyricView miniPreview;
+    private Button btnPickTextColor, btnPickStrokeColor, btnPickGlowColor;
+    private EditText etTrackPresetName;
+    private LinearLayout trackPresetListContainer;
 
     // Log tab widgets
     private TextView tvLogDump;
@@ -119,7 +122,7 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title);
         TextView sub = new TextView(this);
-        sub.setText("网易云全局悬浮演出 · B站视频字幕演出 (基于 v3.1.0)");
+        sub.setText("网易云全局悬浮演出 · B站视频字幕演出 (v3.3.0)");
         sub.setTextColor(TEXT_DIM);
         sub.setTextSize(12f);
         header.addView(sub);
@@ -196,9 +199,18 @@ public class MainActivity extends Activity {
         if (idx == 2 && miniPreview != null) {
             miniPreview.applySettings(settings);
             miniPreview.showSampleText("Fly, broken wings\n飞吧，折断的翅膀");
+            refreshColorSwatchButtons();
+            refreshTrackPresetList();
         } else if (idx == 3 && tvLogDump != null) {
             tvLogDump.setText(AppLog.dump());
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        MediaMonitorService.ensureBound(this);
+        refreshNetEaseStatus();
     }
 
     // ==================== TAB 0: NetEase ====================
@@ -298,16 +310,28 @@ public class MainActivity extends Activity {
     private void refreshNetEaseStatus() {
         if (tvPermOverlay == null) return;
         boolean canOverlay = Settings.canDrawOverlays(this);
+        boolean notifGranted = MediaMonitorService.isPermissionGranted(this);
         boolean notifConnected = MediaMonitorService.isConnected();
+        if (notifGranted && !notifConnected) {
+            MediaMonitorService.ensureBound(this);
+        }
         tvPermOverlay.setText("• 悬浮窗权限：" + (canOverlay ? "已开启 ✓" : "未开启 ✗"));
         tvPermOverlay.setTextColor(canOverlay ? 0xFF7BE082 : 0xFFFF7A7A);
-        tvPermNotif.setText("• 通知使用权：" + (notifConnected ? "已连接 ✓" : "未连接 ✗"));
-        tvPermNotif.setTextColor(notifConnected ? 0xFF7BE082 : 0xFFFF7A7A);
+        if (!notifGranted) {
+            tvPermNotif.setText("• 通知使用权：未授权 ✗");
+            tvPermNotif.setTextColor(0xFFFF7A7A);
+        } else if (notifConnected) {
+            tvPermNotif.setText("• 通知使用权：已授权并连接 ✓");
+            tvPermNotif.setTextColor(0xFF7BE082);
+        } else {
+            tvPermNotif.setText("• 通知使用权：已授权 ✓（直连媒体会话，后台自动重连中）");
+            tvPermNotif.setTextColor(0xFF7BE082);
+        }
 
         boolean running = LyricOverlayService.isRunning();
         btnToggleOverlay.setText(running ? "停止网易云悬浮窗" : "启动网易云悬浮窗");
         String extra = "";
-        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getCurrentSnapshot();
+        MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getNetEaseSnapshot(this);
         if (snap != null && snap.hasTrack()) {
             extra = "\n当前播放：" + snap.title + (snap.artist.isEmpty() ? "" : " - " + snap.artist)
                     + (snap.isPlaying ? " [播放中]" : " [已暂停]");
@@ -745,13 +769,102 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> {
                 settings.applyPreset(pName);
                 saveAndNotifySettings();
+                refreshColorSwatchButtons();
                 miniPreview.applySettings(settings);
                 miniPreview.showSampleText("Fly, broken wings\n飞吧，折断的翅膀");
             });
             pRow.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
         presetCard.addView(pRow);
+
+        presetCard.addView(makeLabel("自定义 RGB 调色盘（点击打开调色盘，实时生效）"));
+        LinearLayout rgbRow = new LinearLayout(this);
+        rgbRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnPickTextColor = makeDarkBtn("文字色");
+        btnPickTextColor.setOnClickListener(v -> RgbColorPickerDialog.show(
+                this, "自定义文字颜色 (RGB)", settings.textColor, color -> {
+                    settings.presetName = LyricSettings.PRESET_CUSTOM;
+                    settings.textColor = color;
+                    saveAndNotifySettings();
+                    refreshColorSwatchButtons();
+                    miniPreview.applySettings(settings);
+                    miniPreview.showSampleText("Fly, broken wings\n飞吧，折断的翅膀");
+                }));
+        btnPickStrokeColor = makeDarkBtn("阴影/描边");
+        btnPickStrokeColor.setOnClickListener(v -> RgbColorPickerDialog.show(
+                this, "自定义阴影/描边颜色 (RGB)", settings.strokeColor, color -> {
+                    settings.presetName = LyricSettings.PRESET_CUSTOM;
+                    settings.strokeColor = color;
+                    saveAndNotifySettings();
+                    refreshColorSwatchButtons();
+                    miniPreview.applySettings(settings);
+                    miniPreview.showSampleText("Fly, broken wings\n飞吧，折断的翅膀");
+                }));
+        btnPickGlowColor = makeDarkBtn("外发光色");
+        btnPickGlowColor.setOnClickListener(v -> RgbColorPickerDialog.show(
+                this, "自定义外发光颜色 (RGB)", settings.glowColor, color -> {
+                    settings.presetName = LyricSettings.PRESET_CUSTOM;
+                    settings.glowColor = color;
+                    saveAndNotifySettings();
+                    refreshColorSwatchButtons();
+                    miniPreview.applySettings(settings);
+                    miniPreview.showSampleText("Fly, broken wings\n飞吧，折断的翅膀");
+                }));
+        rgbRow.addView(btnPickTextColor, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        rgbRow.addView(btnPickStrokeColor, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        rgbRow.addView(btnPickGlowColor, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        presetCard.addView(rgbRow);
+        refreshColorSwatchButtons();
         body.addView(presetCard);
+
+        // Per-track saved color presets card
+        LinearLayout trackCard = makeCard("按曲目分项保存颜色预设（播到对应歌曲/视频自动切换）");
+        etTrackPresetName = new EditText(this);
+        etTrackPresetName.setHint("输入歌名或 B 站视频标题，或点下方自动填入当前曲目");
+        etTrackPresetName.setHintTextColor(TEXT_DIM);
+        etTrackPresetName.setTextColor(TEXT_MAIN);
+        etTrackPresetName.setTextSize(13f);
+        etTrackPresetName.setBackground(makeRoundBg(0xFF121216, 8, BORDER));
+        etTrackPresetName.setPadding(dp(10), dp(8), dp(10), dp(8));
+        trackCard.addView(etTrackPresetName);
+
+        LinearLayout trackBtnRow = new LinearLayout(this);
+        trackBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        trackBtnRow.setPadding(0, dp(6), 0, dp(4));
+        Button btnFillCurrent = makeDarkBtn("填入当前曲目");
+        btnFillCurrent.setOnClickListener(v -> {
+            MediaMonitorService.MediaSnapshot snap = MediaMonitorService.getNetEaseSnapshot(this);
+            if (snap != null && snap.hasTrack()) {
+                etTrackPresetName.setText(snap.title);
+                Toast.makeText(this, "已填入网易云当前曲目：" + snap.title, Toast.LENGTH_SHORT).show();
+            } else if (currentVideo != null && currentVideo.title != null && !currentVideo.title.isEmpty()) {
+                etTrackPresetName.setText(currentVideo.title);
+                Toast.makeText(this, "已填入 B 站视频：" + currentVideo.title, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "未检测到正在播放的曲目，请手动输入歌名", Toast.LENGTH_SHORT).show();
+            }
+        });
+        Button btnSaveTrack = makeGoldBtn("保存当前配色到此曲目");
+        btnSaveTrack.setOnClickListener(v -> {
+            String name = etTrackPresetName.getText().toString().trim();
+            if (name.isEmpty()) {
+                Toast.makeText(this, "请先输入或填入曲目名称", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            LyricSettings.saveTrackPreset(this, name, settings.textColor, settings.strokeColor, settings.glowColor);
+            saveAndNotifySettings();
+            refreshTrackPresetList();
+            Toast.makeText(this, "已保存「" + name + "」专属配色", Toast.LENGTH_SHORT).show();
+        });
+        trackBtnRow.addView(btnFillCurrent, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        trackBtnRow.addView(btnSaveTrack, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f));
+        trackCard.addView(trackBtnRow);
+
+        trackPresetListContainer = new LinearLayout(this);
+        trackPresetListContainer.setOrientation(LinearLayout.VERTICAL);
+        trackCard.addView(trackPresetListContainer);
+        refreshTrackPresetList();
+        body.addView(trackCard);
 
         // Font & mode card
         LinearLayout styleCard = makeCard("字体、渲染与字号");
@@ -899,6 +1012,92 @@ public class MainActivity extends Activity {
 
         sv.addView(body);
         return sv;
+    }
+
+    private void refreshColorSwatchButtons() {
+        if (btnPickTextColor == null) return;
+        styleColorBtn(btnPickTextColor, "文字", settings.textColor);
+        styleColorBtn(btnPickStrokeColor, "描边", settings.strokeColor);
+        styleColorBtn(btnPickGlowColor, "发光", settings.glowColor);
+    }
+
+    private void styleColorBtn(Button btn, String label, int color) {
+        btn.setText(label + " " + LyricSettings.formatHex(color));
+        btn.setTextSize(11f);
+        btn.setBackground(makeRoundBg(0xFF22202C, 8, color | 0xFF000000));
+        btn.setTextColor(color | 0xFF000000);
+    }
+
+    private void refreshTrackPresetList() {
+        if (trackPresetListContainer == null) return;
+        trackPresetListContainer.removeAllViews();
+        List<LyricSettings.TrackColorPreset> list = LyricSettings.listTrackPresets(this);
+        if (list.isEmpty()) {
+            TextView empty = makeLabel("暂无已保存的曲目专属预设");
+            trackPresetListContainer.addView(empty);
+            return;
+        }
+        for (LyricSettings.TrackColorPreset item : list) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(makeRoundBg(0xFF14131A, 8, BORDER));
+            row.setPadding(dp(10), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, dp(4), 0, 0);
+            row.setLayoutParams(rlp);
+
+            View dot1 = new View(this);
+            dot1.setBackground(makeRoundBg(item.textColor | 0xFF000000, 10, BORDER));
+            LinearLayout.LayoutParams d1lp = new LinearLayout.LayoutParams(dp(14), dp(14));
+            d1lp.setMargins(0, 0, dp(4), 0);
+            row.addView(dot1, d1lp);
+
+            View dot2 = new View(this);
+            dot2.setBackground(makeRoundBg(item.strokeColor | 0xFF000000, 10, BORDER));
+            LinearLayout.LayoutParams d2lp = new LinearLayout.LayoutParams(dp(14), dp(14));
+            d2lp.setMargins(0, 0, dp(8), 0);
+            row.addView(dot2, d2lp);
+
+            TextView tvName = new TextView(this);
+            tvName.setText(item.displayName);
+            tvName.setTextColor(TEXT_MAIN);
+            tvName.setTextSize(12f);
+            tvName.setSingleLine(true);
+            row.addView(tvName, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button btnLoad = makeDarkBtn("载入");
+            btnLoad.setTextSize(11f);
+            btnLoad.setOnClickListener(v -> {
+                settings.presetName = LyricSettings.PRESET_CUSTOM;
+                settings.textColor = item.textColor;
+                settings.strokeColor = item.strokeColor;
+                settings.glowColor = item.glowColor;
+                etTrackPresetName.setText(item.displayName);
+                saveAndNotifySettings();
+                refreshColorSwatchButtons();
+                miniPreview.applySettings(settings);
+                miniPreview.showSampleText(item.displayName + "\nFly, broken wings");
+            });
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(56), dp(34));
+            llp.setMargins(dp(4), 0, 0, 0);
+            row.addView(btnLoad, llp);
+
+            Button btnDel = makeDarkBtn("删");
+            btnDel.setTextSize(11f);
+            btnDel.setTextColor(0xFFFF7A7A);
+            btnDel.setOnClickListener(v -> {
+                LyricSettings.deleteTrackPreset(this, item.trackKey);
+                saveAndNotifySettings();
+                refreshTrackPresetList();
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(42), dp(34));
+            dlp.setMargins(dp(4), 0, 0, 0);
+            row.addView(btnDel, dlp);
+
+            trackPresetListContainer.addView(row);
+        }
     }
 
     private static String formatLingerLabel(int count) {

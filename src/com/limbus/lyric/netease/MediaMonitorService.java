@@ -1,12 +1,15 @@
 package com.limbus.lyric.netease;
 
+import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 
 import com.limbus.lyric.util.AppLog;
@@ -19,6 +22,9 @@ import java.util.Set;
 /**
  * Monitors active Android MediaSessions for both NetEase Cloud Music
  * and Bilibili playback state, metadata, and real-time interpolated position.
+ *
+ * Also supports direct MediaSessionManager fallback queries when notification
+ * listener access is already granted but the OS has delayed rebinding the service.
  */
 public class MediaMonitorService extends NotificationListenerService {
     private static final Set<String> NETEASE_PACKAGES = new HashSet<>(Arrays.asList(
@@ -65,6 +71,8 @@ public class MediaMonitorService extends NotificationListenerService {
     }
 
     private static volatile MediaMonitorService instance;
+    private static volatile long lastRebindAttemptMs = 0L;
+
     private MediaSessionManager sessionManager;
     private MediaController netEaseController;
     private MediaController biliController;
@@ -75,20 +83,117 @@ public class MediaMonitorService extends NotificationListenerService {
         return instance != null;
     }
 
+    /**
+     * Checks whether the system has actually granted Notification Listener permission,
+     * independent of whether the service binding is currently alive.
+     */
+    public static boolean isPermissionGranted(Context ctx) {
+        if (ctx == null) return false;
+        ComponentName cn = new ComponentName(ctx.getApplicationContext(), MediaMonitorService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            try {
+                NotificationManager nm = (NotificationManager) ctx.getApplicationContext()
+                        .getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && nm.isNotificationListenerAccessGranted(cn)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            String flat = Settings.Secure.getString(
+                    ctx.getContentResolver(), "enabled_notification_listeners");
+            if (flat != null && !flat.isEmpty()) {
+                String full = cn.flattenToString();
+                String shortName = cn.flattenToShortString();
+                for (String item : flat.split(":")) {
+                    if (full.equals(item) || shortName.equals(item)
+                            || item.contains(ctx.getPackageName() + "/")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return instance != null;
+    }
+
+    /**
+     * Requests the OS to rebind MediaMonitorService when permission is already granted
+     * (commonly needed after APK overwrite install or ROM background kill).
+     */
+    public static void ensureBound(Context ctx) {
+        if (ctx == null || instance != null) return;
+        if (!isPermissionGranted(ctx)) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastRebindAttemptMs < 8000L) return;
+        lastRebindAttemptMs = now;
+        try {
+            ComponentName cn = new ComponentName(ctx.getApplicationContext(), MediaMonitorService.class);
+            NotificationListenerService.requestRebind(cn);
+            AppLog.i("检测到通知使用权已授权但服务未绑定，已请求系统重新绑定");
+        } catch (Throwable e) {
+            AppLog.e("请求重新绑定通知监听服务失败", e);
+        }
+    }
+
     public static MediaSnapshot getCurrentSnapshot() {
-        return getNetEaseSnapshot();
+        return getNetEaseSnapshot(null);
     }
 
     public static MediaSnapshot getNetEaseSnapshot() {
+        return getNetEaseSnapshot(null);
+    }
+
+    public static MediaSnapshot getNetEaseSnapshot(Context fallbackCtx) {
         MediaMonitorService svc = instance;
-        if (svc == null) return null;
-        return svc.readControllerSnapshot(true);
+        if (svc != null) {
+            return svc.readControllerSnapshot(true);
+        }
+        if (fallbackCtx != null && isPermissionGranted(fallbackCtx)) {
+            ensureBound(fallbackCtx);
+            return readSnapshotDirect(fallbackCtx, true);
+        }
+        return null;
     }
 
     public static MediaSnapshot getBiliSnapshot() {
+        return getBiliSnapshot(null);
+    }
+
+    public static MediaSnapshot getBiliSnapshot(Context fallbackCtx) {
         MediaMonitorService svc = instance;
-        if (svc == null) return null;
-        return svc.readControllerSnapshot(false);
+        if (svc != null) {
+            return svc.readControllerSnapshot(false);
+        }
+        if (fallbackCtx != null && isPermissionGranted(fallbackCtx)) {
+            ensureBound(fallbackCtx);
+            return readSnapshotDirect(fallbackCtx, false);
+        }
+        return null;
+    }
+
+    private static MediaSnapshot readSnapshotDirect(Context ctx, boolean isNetEase) {
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            MediaSessionManager mgr = (MediaSessionManager) appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (mgr == null) return null;
+            ComponentName cn = new ComponentName(appCtx, MediaMonitorService.class);
+            List<MediaController> controllers = mgr.getActiveSessions(cn);
+            if (controllers == null) return null;
+            for (MediaController c : controllers) {
+                String pkg = c.getPackageName();
+                if (pkg == null) continue;
+                boolean match = isNetEase
+                        ? (NETEASE_PACKAGES.contains(pkg) || pkg.contains("netease.cloudmusic"))
+                        : (BILI_PACKAGES.contains(pkg) || pkg.contains("danmaku.bili") || pkg.contains("bilibili"));
+                if (match) {
+                    return snapshotFromController(c);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     @Override
@@ -156,7 +261,10 @@ public class MediaMonitorService extends NotificationListenerService {
             }
         }
         if (c == null) return null;
+        return snapshotFromController(c);
+    }
 
+    private static MediaSnapshot snapshotFromController(MediaController c) {
         MediaMetadata meta = c.getMetadata();
         PlaybackState state = c.getPlaybackState();
         String title = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_TITLE) : "";

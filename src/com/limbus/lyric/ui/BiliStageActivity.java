@@ -86,7 +86,7 @@ public class BiliStageActivity extends Activity implements SurfaceHolder.Callbac
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        settings = LyricSettings.load(this);
+        settings = LyricSettings.loadForTrack(this, pendingTitle);
 
         videoMode = pendingVideoUrl != null && !pendingVideoUrl.isEmpty();
         if (pendingDurationMs > 0) {

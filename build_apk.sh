@@ -9,8 +9,8 @@ BASE="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$BASE/android-app"
 SDK_JAR="$BASE/sdk/android-34.jar"
 BUILD="$APP/build"
-OUT_APK="$BASE/LimbusLyricMobile-v3.2.1.apk"
-DL_APK="/storage/emulated/0/Download/LimbusLyricMobile-v3.2.1.apk"
+OUT_APK="$BASE/LimbusLyricMobile-v3.3.0.apk"
+DL_APK="/storage/emulated/0/Download/LimbusLyricMobile-v3.3.0.apk"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD"/{res_flat,gen,classes,dex}
